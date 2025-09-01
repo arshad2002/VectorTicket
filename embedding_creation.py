@@ -1,24 +1,32 @@
-import os 
 from dotenv import load_dotenv
-from langchain_google_genai import GoogleGenerativeAIEmbeddings
+from sentence_transformers import SentenceTransformer
 from db_melvus import insert_embeddings
-from db_postgrace import get_all_messages_for_embedding
+from xl_data_read import read_excel_in_batches
+from text_cleaning import clean_text
 
 load_dotenv()
 
-google_api_key=os.getenv('GOOGLE_API_KEY')
+excel_file = "Ticket_Data_2025_08_27.xlsx"
 
-embeddings_model = GoogleGenerativeAIEmbeddings(model="gemini-embedding-001", google_api_key=google_api_key)
+embeddings_model = SentenceTransformer('all-MiniLM-L6-v2')
 
 
-for batch in get_all_messages_for_embedding(batch_size=50):
+total_processed = 0
+for batch in read_excel_in_batches(excel_file, desired_rows=1000, batch_size=100):
     message_ids = [row[0] for row in batch]
-    message_texts = [row[1] for row in batch]
-    message_embeddings = embeddings_model.embed_documents(message_texts)
+    message_texts = [clean_text(row[1]) for row in batch]
+    message_embeddings = embeddings_model.encode(message_texts, show_progress_bar=False)
     
     data = [
-        {"message_id": message_id, "vector": embedding}
+        {"message_id": str(message_id), "vector": embedding}
         for message_id, embedding in zip(message_ids, message_embeddings)
     ]
-    print(insert_embeddings(data))
 
+    result = insert_embeddings(data, collection_name="message_embeddings_384")
+    if result:
+        print(f"✅ Batch inserted successfully: {len(data)} embeddings")
+        total_processed += len(data)
+    else:
+        print("❌ Failed to insert batch")
+        break
+print(f"🎉 Completed! Total processed: {total_processed} embeddings")
